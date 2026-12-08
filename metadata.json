@@ -1,0 +1,6 @@
+{
+  "name": "Explorador Taxonómico de Híbridos · Ecuagenera (2004–2026)",
+  "description": "Visualización científica interactiva de los 757 híbridos de orquídeas registrados por Ecuagenera (2004–2026) en 100 géneros grex según Chase et al. (2015) y la RHS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
