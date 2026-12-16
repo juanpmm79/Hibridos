@@ -281,15 +281,64 @@ export const OrchidBubbleChart: React.FC<OrchidBubbleChartProps> = ({
     moved: false,
   });
 
-  // Combinar los 100 géneros calibrados + géneros nuevos asignados dinámicamente a su módulo
+  // Combinar los 100 géneros calibrados + géneros reclasificados, renombrados o nuevos
   const { allLayouts, overflowCustomNodes } = useMemo(() => {
-    const baseSet = new Set(BASE_BUBBLE_LAYOUTS.map((b) => b.genero));
+    const baseByName = new Map<string, BubbleNodeLayout>();
+    for (const node of BASE_BUBBLE_LAYOUTS) {
+      baseByName.set(node.genero, node);
+    }
+
+    const activeLayouts: BubbleNodeLayout[] = [];
+    const placedGenera = new Set<string>();
+    const usedBaseSlots = new Set<string>();
+
+    const matchesBaseSlot = (data: LinkedGenusData, baseNode: BubbleNodeLayout): boolean => {
+      const subKey = resolveSubtribeColorKey(data);
+      const isConv = Boolean(data.convergencia);
+      const baseIsConv = Boolean(baseNode.splitSubtribus);
+      if (isConv !== baseIsConv) return false;
+      if (isConv && baseNode.splitSubtribus && data.subtribusParentales) {
+        return (
+          data.subtribusParentales[0] === baseNode.splitSubtribus[0] &&
+          data.subtribusParentales[1] === baseNode.splitSubtribus[1]
+        );
+      }
+      return subKey === baseNode.subtribuKey;
+    };
+
+    // 1. Mantener en su posición calibrada los géneros base cuya subtribu/convergencia no cambió
+    for (const baseNode of BASE_BUBBLE_LAYOUTS) {
+      const data = generaMap.get(baseNode.genero);
+      if (!data) continue;
+      if (matchesBaseSlot(data, baseNode)) {
+        activeLayouts.push(baseNode);
+        placedGenera.add(data.genero);
+        usedBaseSlots.add(baseNode.genero);
+      }
+    }
+
+    // 2. Si un género base fue renombrado sin cambiar de subtribu, heredar su ranura calibrada
+    for (const data of generaMap.values()) {
+      if (placedGenera.has(data.genero)) continue;
+      if (!data.renamedFrom) continue;
+      const prevSlot = baseByName.get(data.renamedFrom);
+      if (prevSlot && !usedBaseSlots.has(prevSlot.genero) && matchesBaseSlot(data, prevSlot)) {
+        activeLayouts.push({
+          ...prevSlot,
+          genero: data.genero,
+          insideLines: prevSlot.placement === 'inside' ? [data.genero] : undefined,
+        });
+        placedGenera.add(data.genero);
+        usedBaseSlots.add(prevSlot.genero);
+      }
+    }
+
+    // 3. Ubicar géneros nuevos o reclasificados a otra subtribu en las ranuras del módulo destino
     const slotUsage: Record<string, number> = {};
-    const extraLayouts: BubbleNodeLayout[] = [];
     const overflow: LinkedGenusData[] = [];
 
     for (const data of generaMap.values()) {
-      if (baseSet.has(data.genero)) continue;
+      if (placedGenera.has(data.genero)) continue;
       const subKey = resolveSubtribeColorKey(data);
       const moduleSlots = CUSTOM_MODULE_SLOTS[subKey] ?? [];
       const usedIdx = slotUsage[subKey] ?? 0;
@@ -297,13 +346,13 @@ export const OrchidBubbleChart: React.FC<OrchidBubbleChartProps> = ({
       if (usedIdx < moduleSlots.length) {
         const slot = moduleSlots[usedIdx];
         slotUsage[subKey] = usedIdx + 1;
-        extraLayouts.push({
+        activeLayouts.push({
           genero: data.genero,
           x: slot.x,
           y: slot.y,
           placement: slot.placement,
           subtribuKey: subKey,
-          splitSubtribus: data.subtribusParentales,
+          splitSubtribus: data.convergencia ? data.subtribusParentales : undefined,
           fontSize: 10,
           isCustom: true,
         });
@@ -313,7 +362,7 @@ export const OrchidBubbleChart: React.FC<OrchidBubbleChartProps> = ({
     }
 
     return {
-      allLayouts: [...BASE_BUBBLE_LAYOUTS, ...extraLayouts],
+      allLayouts: activeLayouts,
       overflowCustomNodes: overflow,
     };
   }, [generaMap]);

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Image as ImageIcon, Search, Trash2, X } from 'lucide-react';
+import { Download, Image as ImageIcon, Pencil, Search, Settings2, X } from 'lucide-react';
 import { SUBTRIBE_COLORS } from '../data/taxonomyValidation';
-import { LinkedGenusData } from '../types/orchid';
+import { HybridRecord, LinkedGenusData } from '../types/orchid';
 
 interface GenusDetailModalProps {
   genusData: LinkedGenusData | null;
@@ -10,7 +10,8 @@ interface GenusDetailModalProps {
   onClose: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
-  onDeleteCloudHybrid?: (cloudId: string) => Promise<void>;
+  onEditHybrid?: (hybrid: HybridRecord) => void;
+  onEditTaxonomy?: (genusData: LinkedGenusData) => void;
 }
 
 export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
@@ -20,19 +21,15 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
   onClose,
   onExportSvg,
   onExportPng,
-  onDeleteCloudHybrid,
+  onEditHybrid,
+  onEditTaxonomy,
 }) => {
   const [query, setQuery] = useState('');
   const [yearFilter, setYearFilter] = useState<string>('ALL');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     setQuery('');
     setYearFilter('ALL');
-    setConfirmDeleteId(null);
-    setDeleteError(null);
   }, [genusData?.genero]);
 
   useEffect(() => {
@@ -70,22 +67,6 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
     });
   }, [genusData, query, yearFilter]);
 
-  const handleConfirmDelete = async (cloudId: string) => {
-    if (!onDeleteCloudHybrid) return;
-    setDeleteError(null);
-    setDeletingId(cloudId);
-    try {
-      await onDeleteCloudHybrid(cloudId);
-      setConfirmDeleteId(null);
-    } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : 'No se pudo eliminar el registro en línea.'
-      );
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
   if (!genusData) return null;
 
   const primarySwatchColor = genusData.subtribusParentales
@@ -101,7 +82,8 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
     : null;
 
   const cloudCountInGenus = genusData.linkedHybrids.filter((h) => h.isCloud).length;
-  const showAdminActions = isAdmin && Boolean(onDeleteCloudHybrid) && cloudCountInGenus > 0;
+  const editedCountInGenus = genusData.linkedHybrids.filter((h) => h.isEdited).length;
+  const showAdminActions = isAdmin && Boolean(onEditHybrid);
 
   return (
     <div
@@ -174,17 +156,46 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
                     </div>
                   </>
                 )}
+                {genusData.hasTaxonomyOverride && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <div className="font-semibold text-blue-700">
+                      Taxonomía actualizada
+                    </div>
+                  </>
+                )}
+                {genusData.mergedFrom && genusData.mergedFrom.length > 0 && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <div className="text-slate-600">
+                      Incluye: <span className="italic">{genusData.mergedFrom.join(', ')}</span>
+                    </div>
+                  </>
+                )}
               </dl>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0"
-            >
-              <X className="h-3.5 w-3.5" />
-              Volver a vista general
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {isAdmin && onEditTaxonomy && (
+                <button
+                  type="button"
+                  onClick={() => onEditTaxonomy(genusData)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 whitespace-nowrap shrink-0"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Editar taxonomía
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+                Volver a vista general
+              </button>
+            </div>
           </div>
         </div>
 
@@ -242,12 +253,6 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
 
         {/* Tabla estructurada de cruces */}
         <div className="flex-1 overflow-auto px-6 py-4">
-          {deleteError && (
-            <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-              {deleteError}
-            </div>
-          )}
-
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>
               Mostrando{' '}
@@ -263,8 +268,8 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
             <span className="font-mono text-[11px] tabular-nums text-slate-500">
               {genusData.isCustomGenus
                 ? `Género incorporado en línea: ${genusData.linkedHybrids.length}`
-                : cloudCountInGenus > 0
-                  ? `Base RHS: ${genusData.hibridos} + ${cloudCountInGenus} en línea`
+                : cloudCountInGenus > 0 || editedCountInGenus > 0
+                  ? `Base RHS: ${genusData.hibridos}${cloudCountInGenus > 0 ? ` · +${cloudCountInGenus} en línea` : ''}${editedCountInGenus > 0 ? ` · ${editedCountInGenus} editado(s)` : ''}`
                   : `Coincidencia exacta RHS: ${genusData.linkedHybrids.length} / ${genusData.hibridos}`}
             </span>
           </div>
@@ -286,7 +291,7 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
                     Registrante / Observaciones
                   </th>
                   {showAdminActions && (
-                    <th scope="col" className="w-32 px-3 py-3 text-right">
+                    <th scope="col" className="w-24 px-3 py-3 text-right">
                       Edición
                     </th>
                   )}
@@ -318,11 +323,16 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
                         {hybrid.year ?? '—'}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="font-semibold text-slate-800">{hybrid.registrant}</span>
                           {hybrid.isCloud && (
                             <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-blue-700">
-                              · Añadido en línea
+                              · En línea
+                            </span>
+                          )}
+                          {hybrid.isEdited && !hybrid.isCloud && (
+                            <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                              · Editado
                             </span>
                           )}
                         </div>
@@ -330,39 +340,14 @@ export const GenusDetailModal: React.FC<GenusDetailModalProps> = ({
                       </td>
                       {showAdminActions && (
                         <td className="whitespace-nowrap px-3 py-3 text-right">
-                          {hybrid.isCloud && hybrid.cloudId ? (
-                            confirmDeleteId === hybrid.cloudId ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={deletingId === hybrid.cloudId}
-                                  onClick={() => handleConfirmDelete(hybrid.cloudId!)}
-                                  className="rounded bg-red-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                                >
-                                  {deletingId === hybrid.cloudId ? '...' : 'Confirmar'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={deletingId === hybrid.cloudId}
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                                >
-                                  Cancelar
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(hybrid.cloudId!)}
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                Eliminar
-                              </button>
-                            )
-                          ) : (
-                            <span className="text-[11px] text-slate-400">Base</span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => onEditHybrid?.(hybrid)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
                         </td>
                       )}
                     </tr>

@@ -138,6 +138,161 @@
         "isPublic"
       ]
     },
+    "HybridOverride": {
+      "title": "HybridOverride",
+      "description": "Corrección manual o borrado lógico reversible sobre un híbrido histórico embebido (1..757).",
+      "type": "object",
+      "properties": {
+        "baseId": {
+          "type": "integer",
+          "description": "Identificador entero estable del registro histórico base (1..10000)."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Si es true, oculta el registro histórico del catálogo público de forma reversible."
+        },
+        "genus": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Género corregido del grex."
+        },
+        "grexName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nombre corregido del grex."
+        },
+        "seedParent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Parental 1 (semilla) corregido."
+        },
+        "pollenParent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Parental 2 (polen) corregido."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Año de registro corregido (1990-2100)."
+        },
+        "registrant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Registrante corregido."
+        },
+        "observations": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Observaciones corregidas."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador que guardó la corrección."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de la última corrección."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Bandera explícita de catálogo público botánico."
+        }
+      },
+      "required": [
+        "baseId",
+        "deleted",
+        "genus",
+        "grexName",
+        "seedParent",
+        "pollenParent",
+        "year",
+        "registrant",
+        "observations",
+        "updatedBy",
+        "updatedAt",
+        "isPublic"
+      ]
+    },
+    "TaxonomyOverride": {
+      "title": "TaxonomyOverride",
+      "description": "Reclasificación taxonómica, renombramiento o fusión de un género grex.",
+      "type": "object",
+      "properties": {
+        "sourceGenero": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Nombre original del género grex sobre el que se aplica la actualización."
+        },
+        "targetGenero": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Nombre canónico resultante (igual a sourceGenero para reclasificación, o distinto para renombrar/fusionar)."
+        },
+        "subfamilia": {
+          "type": "string",
+          "enum": ["Epidendroideae", "Cypripedioideae"],
+          "maxLength": 40,
+          "description": "Subfamilia actualizada según Chase et al. (2015)."
+        },
+        "tribu": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Tribu taxonómica actualizada o Sin tribu."
+        },
+        "subtribu": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Subtribu actualizada o cruce intersubtribal."
+        },
+        "convergencia": {
+          "type": "boolean",
+          "description": "Indica si es zona de convergencia intersubtribal."
+        },
+        "subtribusParentales": {
+          "type": "array",
+          "description": "Par de subtribus parentales cuando convergencia es true (exactamente 2 elementos)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador que guardó el cambio taxonómico."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de actualización."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Bandera explícita de catálogo público botánico."
+        }
+      },
+      "required": [
+        "sourceGenero",
+        "targetGenero",
+        "subfamilia",
+        "tribu",
+        "subtribu",
+        "convergencia",
+        "updatedBy",
+        "updatedAt",
+        "isPublic"
+      ]
+    },
     "CatalogMetadata": {
       "title": "CatalogMetadata",
       "description": "Metadatos de última actualización del catálogo de híbridos.",
@@ -199,6 +354,14 @@
     "/custom_genera/{genusId}": {
       "schema": { "$ref": "#/entities/CustomGenus" },
       "description": "Taxonomía de nuevos géneros grex fuera de los 100 iniciales."
+    },
+    "/hybrid_overrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/HybridOverride" },
+      "description": "Correcciones manuales y borrados lógicos reversibles sobre los 757 híbridos históricos embebidos."
+    },
+    "/taxonomy_overrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/TaxonomyOverride" },
+      "description": "Reclasificaciones, renombramientos y fusiones taxonómicas de géneros grex."
     },
     "/metadata/{docId}": {
       "schema": { "$ref": "#/entities/CatalogMetadata" },

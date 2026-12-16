@@ -7,8 +7,10 @@ import {
   CatalogStats,
   DatasetValidationReport,
   GenusValidationEntry,
+  HybridOverrideRecord,
   HybridRecord,
   LinkedGenusData,
+  TaxonomyOverrideRecord,
 } from '../types/orchid';
 
 type EmbeddedHybridTuple = [string, string, string, string, number];
@@ -46,14 +48,18 @@ function buildObservations(
 function createBaseEmbeddedHybrids(): HybridRecord[] {
   const rawRows = embeddedHybridsRaw as EmbeddedHybridTuple[];
   return rawRows.map((tuple, idx) => {
+    const baseId = idx + 1;
     const genus = cleanText(tuple[0]);
     const grexName = cleanText(tuple[1]);
     const seedParent = cleanText(tuple[2]);
     const pollenParent = cleanText(tuple[3]);
     const year = Number.isFinite(tuple[4]) ? tuple[4] : null;
     return {
-      id: idx + 1,
+      id: baseId,
+      baseId,
       isCloud: false,
+      isEdited: false,
+      isDeleted: false,
       genus,
       grexName,
       seedParent,
@@ -68,24 +74,51 @@ function createBaseEmbeddedHybrids(): HybridRecord[] {
 
 const CACHED_BASE_HYBRIDS: HybridRecord[] = createBaseEmbeddedHybrids();
 
+function resolveAlias(genusName: string, aliasMap: Map<string, string>): string {
+  let current = genusName;
+  const visited = new Set<string>();
+  for (let step = 0; step < 6; step += 1) {
+    const lower = current.toLowerCase();
+    if (visited.has(lower)) break;
+    visited.add(lower);
+    const next = aliasMap.get(lower);
+    if (!next || next.toLowerCase() === lower) break;
+    current = next;
+  }
+  return current;
+}
+
 /**
- * Fusiona los 757 híbridos históricos embebidos (2004–2026) con los nuevos híbridos
- * y géneros personalizados sincronizados en Firebase Firestore, recalculando todos
- * los totales y porcentajes por subfamilia, tribu y subtribu.
+ * Fusiona los 757 híbridos históricos embebidos con los nuevos registros en la nube,
+ * correcciones individuales (hybrid_overrides) y reclasificaciones/renombramientos
+ * taxonómicos (taxonomy_overrides), recalculando todos los totales dinámicamente.
  */
 export function buildMergedCatalog(
   cloudHybrids: HybridRecord[] = [],
-  customGenera: GenusValidationEntry[] = []
+  customGenera: GenusValidationEntry[] = [],
+  hybridOverrides: HybridOverrideRecord[] = [],
+  taxonomyOverrides: TaxonomyOverrideRecord[] = []
 ): {
   generaMap: Map<string, LinkedGenusData>;
   allHybrids: HybridRecord[];
+  deletedBaseHybrids: HybridRecord[];
   stats: CatalogStats;
   report: DatasetValidationReport;
 } {
-  // Combinar definiciones taxonómicas (100 iniciales + géneros nuevos en la nube)
-  const taxonomyEntries: GenusValidationEntry[] = [...TAXONOMY_VALIDATION];
+  // 1. Indexar overrides de híbridos base por baseId
+  const overrideByBaseId = new Map<number, HybridOverrideRecord>();
+  for (const ov of hybridOverrides) {
+    if (Number.isInteger(ov.baseId)) {
+      overrideByBaseId.set(ov.baseId, ov);
+    }
+  }
+
+  // 2. Construir registro inicial de taxonomía (100 base + géneros personalizados)
+  const entryMap = new Map<string, GenusValidationEntry>();
   const canonicalLookup = new Map<string, string>();
+
   for (const entry of TAXONOMY_VALIDATION) {
+    entryMap.set(entry.genero, { ...entry });
     canonicalLookup.set(entry.genero.toLowerCase(), entry.genero);
   }
 
@@ -94,7 +127,7 @@ export function buildMergedCatalog(
     if (!cleanName) continue;
     if (!canonicalLookup.has(cleanName.toLowerCase())) {
       canonicalLookup.set(cleanName.toLowerCase(), cleanName);
-      taxonomyEntries.push({
+      entryMap.set(cleanName, {
         ...cg,
         genero: cleanName,
         isCustomGenus: true,
@@ -102,26 +135,117 @@ export function buildMergedCatalog(
     }
   }
 
-  // Combinar todos los registros (base 757 + delta en la nube)
-  const allHybrids: HybridRecord[] = [...CACHED_BASE_HYBRIDS];
-  const hybridsByGenus = new Map<string, HybridRecord[]>();
+  // 3. Aplicar overrides taxonómicos (reclasificación, renombramiento y fusión)
+  const aliasMap = new Map<string, string>();
+  const mergedSourcesByTarget = new Map<string, string[]>();
+  const directOverrideByTarget = new Map<string, TaxonomyOverrideRecord>();
 
-  for (const h of CACHED_BASE_HYBRIDS) {
-    const list = hybridsByGenus.get(h.genus) ?? [];
-    list.push(h);
-    hybridsByGenus.set(h.genus, list);
+  for (const taxOv of taxonomyOverrides) {
+    const src = cleanText(taxOv.sourceGenero);
+    const tgt = cleanText(taxOv.targetGenero);
+    if (!src || !tgt) continue;
+
+    if (src.toLowerCase() !== tgt.toLowerCase()) {
+      aliasMap.set(src.toLowerCase(), tgt);
+    }
   }
 
-  for (const ch of cloudHybrids) {
-    const rawGenus = cleanText(ch.genus);
-    if (!rawGenus) continue;
-    const genus = canonicalLookup.get(rawGenus.toLowerCase()) ?? rawGenus;
+  for (const taxOv of taxonomyOverrides) {
+    const src = cleanText(taxOv.sourceGenero);
+    const rawTgt = cleanText(taxOv.targetGenero);
+    if (!src || !rawTgt) continue;
 
-    // Si existiera un registro en la nube cuyo género no se guardó en custom_genera, añadir respaldo seguro
-    if (!canonicalLookup.has(genus.toLowerCase())) {
-      canonicalLookup.set(genus.toLowerCase(), genus);
-      taxonomyEntries.push({
-        genero: genus,
+    const finalTgt = resolveAlias(rawTgt, aliasMap);
+    const existingCanonicalTgt = canonicalLookup.get(finalTgt.toLowerCase()) ?? finalTgt;
+    const srcCanonical = canonicalLookup.get(src.toLowerCase()) ?? src;
+    const isRenameOrMerge = src.toLowerCase() !== existingCanonicalTgt.toLowerCase();
+
+    if (isRenameOrMerge) {
+      const srcEntry = entryMap.get(srcCanonical);
+      const tgtExists = entryMap.has(existingCanonicalTgt);
+
+      if (tgtExists) {
+        // Fusión: el género destino absorbe al género fuente
+        const list = mergedSourcesByTarget.get(existingCanonicalTgt) ?? [];
+        if (!list.includes(srcCanonical)) list.push(srcCanonical);
+        mergedSourcesByTarget.set(existingCanonicalTgt, list);
+      } else {
+        // Renombramiento hacia un género nuevo: crea la entrada destino con la nueva taxonomía
+        canonicalLookup.set(existingCanonicalTgt.toLowerCase(), existingCanonicalTgt);
+        entryMap.set(existingCanonicalTgt, {
+          genero: existingCanonicalTgt,
+          subfamilia: taxOv.subfamilia,
+          tribu: taxOv.tribu,
+          subtribu: taxOv.subtribu,
+          convergencia: taxOv.convergencia,
+          hibridos: srcEntry ? srcEntry.hibridos : 0,
+          subtribusParentales: taxOv.convergencia ? taxOv.subtribusParentales : undefined,
+          isCustomGenus: srcEntry ? srcEntry.isCustomGenus : true,
+          hasTaxonomyOverride: true,
+          taxonomyOverrideId: taxOv.overrideId,
+          renamedFrom: srcCanonical,
+        });
+      }
+
+      // Retirar el género fuente antiguo para que su burbuja desaparezca del diagrama
+      entryMap.delete(srcCanonical);
+    } else {
+      // Reclasificación en sitio sobre el mismo género
+      directOverrideByTarget.set(existingCanonicalTgt, taxOv);
+      const current = entryMap.get(existingCanonicalTgt);
+      if (current) {
+        entryMap.set(existingCanonicalTgt, {
+          ...current,
+          subfamilia: taxOv.subfamilia,
+          tribu: taxOv.tribu,
+          subtribu: taxOv.subtribu,
+          convergencia: taxOv.convergencia,
+          subtribusParentales: taxOv.convergencia ? taxOv.subtribusParentales : undefined,
+          hasTaxonomyOverride: true,
+          taxonomyOverrideId: taxOv.overrideId,
+        });
+      } else {
+        canonicalLookup.set(existingCanonicalTgt.toLowerCase(), existingCanonicalTgt);
+        entryMap.set(existingCanonicalTgt, {
+          genero: existingCanonicalTgt,
+          subfamilia: taxOv.subfamilia,
+          tribu: taxOv.tribu,
+          subtribu: taxOv.subtribu,
+          convergencia: taxOv.convergencia,
+          hibridos: 0,
+          subtribusParentales: taxOv.convergencia ? taxOv.subtribusParentales : undefined,
+          isCustomGenus: true,
+          hasTaxonomyOverride: true,
+          taxonomyOverrideId: taxOv.overrideId,
+        });
+      }
+    }
+  }
+
+  // Adjuntar metadatos de fuentes fusionadas a los géneros destino
+  for (const [targetKey, sources] of mergedSourcesByTarget.entries()) {
+    const current = entryMap.get(targetKey);
+    if (current) {
+      entryMap.set(targetKey, {
+        ...current,
+        mergedFrom: sources,
+      });
+    }
+  }
+
+  // 4. Combinar todos los híbridos (base 757 + overrides + cloud) resolviendo alias de género
+  const allHybrids: HybridRecord[] = [];
+  const deletedBaseHybrids: HybridRecord[] = [];
+  const hybridsByGenus = new Map<string, HybridRecord[]>();
+
+  const registerHybrid = (record: HybridRecord) => {
+    const resolvedName = resolveAlias(cleanText(record.genus), aliasMap);
+    const canonicalGenus = canonicalLookup.get(resolvedName.toLowerCase()) ?? resolvedName;
+
+    if (!entryMap.has(canonicalGenus)) {
+      canonicalLookup.set(canonicalGenus.toLowerCase(), canonicalGenus);
+      entryMap.set(canonicalGenus, {
+        genero: canonicalGenus,
         subfamilia: 'Epidendroideae',
         tribu: 'Epidendreae',
         subtribu: 'Laeliinae',
@@ -132,15 +256,51 @@ export function buildMergedCatalog(
     }
 
     const normalized: HybridRecord = {
-      ...ch,
-      genus,
+      ...record,
+      genus: canonicalGenus,
     };
     allHybrids.push(normalized);
-    const list = hybridsByGenus.get(genus) ?? [];
+    const list = hybridsByGenus.get(canonicalGenus) ?? [];
     list.push(normalized);
-    hybridsByGenus.set(genus, list);
+    hybridsByGenus.set(canonicalGenus, list);
+  };
+
+  for (const base of CACHED_BASE_HYBRIDS) {
+    const baseId = base.baseId ?? Number(base.id);
+    const ov = overrideByBaseId.get(baseId);
+    if (ov) {
+      const overriddenRecord: HybridRecord = {
+        id: baseId,
+        baseId,
+        isCloud: false,
+        isEdited: true,
+        isDeleted: ov.deleted,
+        genus: cleanText(ov.genus),
+        grexName: cleanText(ov.grexName),
+        seedParent: cleanText(ov.seedParent),
+        pollenParent: cleanText(ov.pollenParent),
+        crossFormula: `${cleanText(ov.seedParent)} × ${cleanText(ov.pollenParent)}`,
+        year: Number.isFinite(ov.year) ? ov.year : base.year,
+        registrant: cleanText(ov.registrant) || 'Ecuagenera',
+        observations: cleanText(ov.observations),
+      };
+      if (ov.deleted) {
+        deletedBaseHybrids.push(overriddenRecord);
+      } else {
+        registerHybrid(overriddenRecord);
+      }
+    } else {
+      registerHybrid(base);
+    }
   }
 
+  for (const ch of cloudHybrids) {
+    const rawGenus = cleanText(ch.genus);
+    if (!rawGenus) continue;
+    registerHybrid(ch);
+  }
+
+  // 5. Construir generaMap y estadísticas dinámicas
   const totalHybrids = allHybrids.length;
   const generaMap = new Map<string, LinkedGenusData>();
 
@@ -150,13 +310,13 @@ export function buildMergedCatalog(
 
   let activeGeneraCount = 0;
 
-  for (const entry of taxonomyEntries) {
+  for (const entry of entryMap.values()) {
     const linked = (hybridsByGenus.get(entry.genero) ?? []).sort(
       (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.grexName.localeCompare(b.grexName)
     );
 
-    // No contar un género personalizado si todos sus híbridos fueron eliminados
-    if (entry.isCustomGenus && linked.length === 0) {
+    // No mostrar burbujas vacías (p.ej., si todos sus híbridos se movieron a otro género o se eliminaron)
+    if (linked.length === 0) {
       continue;
     }
 
@@ -165,27 +325,26 @@ export function buildMergedCatalog(
 
     generaMap.set(entry.genero, {
       ...entry,
+      hasTaxonomyOverride:
+        Boolean(entry.hasTaxonomyOverride) || directOverrideByTarget.has(entry.genero),
       displayCount: count,
       excelSheet2Count: entry.isCustomGenus ? undefined : entry.hibridos,
       linkedHybrids: linked,
       participationPct: totalHybrids > 0 ? (count / totalHybrids) * 100 : 0,
-      isCountMatched: entry.isCustomGenus ? true : count >= entry.hibridos,
+      isCountMatched: entry.isCustomGenus ? true : count === entry.hibridos,
       hasExcelRecords: true,
     });
 
-    // Acumular por Subfamilia
     const sf = subfamilies[entry.subfamilia] ?? { hybrids: 0, genera: 0, pct: 0 };
     sf.hybrids += count;
     sf.genera += 1;
     subfamilies[entry.subfamilia] = sf;
 
-    // Acumular por Tribu
     const tr = tribes[entry.tribu] ?? { hybrids: 0, genera: 0, pct: 0 };
     tr.hybrids += count;
     tr.genera += 1;
     tribes[entry.tribu] = tr;
 
-    // Acumular por Subtribu
     const stKey = entry.convergencia ? `CONV:${entry.subtribu}` : entry.subtribu;
     const st = subtribes[stKey] ?? { hybrids: 0, genera: 0 };
     st.hybrids += count;
@@ -211,6 +370,8 @@ export function buildMergedCatalog(
     totalGenera: activeGeneraCount,
     cloudHybridsCount: cloudHybrids.length,
     customGeneraCount: Math.max(0, activeGeneraCount - DATASET_METADATA.total_generos),
+    editedHybridsCount: hybridOverrides.length,
+    taxonomyOverridesCount: taxonomyOverrides.length,
     minYear,
     maxYear,
     subfamilies,
@@ -224,10 +385,13 @@ export function buildMergedCatalog(
     isExactMatch: true,
     mismatches: [],
     sheetNames: ['Híbridos Registrados', 'Número Híbridos por Género'],
-    sourceMode: cloudHybrids.length > 0 ? 'live-cloud' : 'embedded',
+    sourceMode:
+      cloudHybrids.length > 0 || hybridOverrides.length > 0 || taxonomyOverrides.length > 0
+        ? 'live-cloud'
+        : 'embedded',
     fileName: 'HIBRIDOS_DE_ORQUIDEAS_REGISTRADOS_POR_ECUAGENERA-v4.xlsx',
     trimmedCorrections: 1,
   };
 
-  return { generaMap, allHybrids, stats, report };
+  return { generaMap, allHybrids, deletedBaseHybrids, stats, report };
 }

@@ -1,8 +1,14 @@
 export interface HybridRecord {
   id: number | string;
+  /** Índice estable (1..757) cuando proviene del catálogo histórico embebido */
+  baseId?: number;
   /** ID de documento en Firestore cuando fue añadido en la nube */
   cloudId?: string;
   isCloud?: boolean;
+  /** True si este registro histórico posee una corrección guardada en hybrid_overrides */
+  isEdited?: boolean;
+  /** True si el registro histórico fue ocultado (borrado lógico reversible) */
+  isDeleted?: boolean;
   genus: string;
   grexName: string;
   seedParent: string;
@@ -11,6 +17,40 @@ export interface HybridRecord {
   year: number | null;
   registrant: string;
   observations: string;
+}
+
+export interface HybridOverrideRecord {
+  overrideId: string;
+  baseId: number;
+  deleted: boolean;
+  genus: string;
+  grexName: string;
+  seedParent: string;
+  pollenParent: string;
+  year: number;
+  registrant: string;
+  observations: string;
+}
+
+export interface TaxonomyOverrideRecord {
+  overrideId: string;
+  sourceGenero: string;
+  targetGenero: string;
+  subfamilia: 'Epidendroideae' | 'Cypripedioideae';
+  tribu: string;
+  subtribu: string;
+  convergencia: boolean;
+  subtribusParentales?: [string, string];
+}
+
+export interface TaxonomyOverrideInput {
+  sourceGenero: string;
+  targetGenero: string;
+  subfamilia: 'Epidendroideae' | 'Cypripedioideae';
+  tribu: string;
+  subtribu: string;
+  convergencia: boolean;
+  subtribusParentales?: [string, string];
 }
 
 export interface GenusValidationEntry {
@@ -24,6 +64,14 @@ export interface GenusValidationEntry {
   subtribusParentales?: [string, string];
   /** Indica si es un género grex nuevo registrado posteriormente en la nube */
   isCustomGenus?: boolean;
+  /** Indica si posee una reclasificación o renombramiento taxonómico activo */
+  hasTaxonomyOverride?: boolean;
+  /** ID del documento en taxonomy_overrides que afecta directamente a este género */
+  taxonomyOverrideId?: string;
+  /** Nombre original si fue renombrado desde otro género */
+  renamedFrom?: string;
+  /** Géneros sinónimos fusionados hacia este género */
+  mergedFrom?: string[];
 }
 
 export interface LinkedGenusData extends GenusValidationEntry {
@@ -60,6 +108,8 @@ export interface CatalogStats {
   totalGenera: number;
   cloudHybridsCount: number;
   customGeneraCount: number;
+  editedHybridsCount: number;
+  taxonomyOverridesCount: number;
   minYear: number;
   maxYear: number;
   subfamilies: Record<string, { hybrids: number; genera: number; pct: number }>;

@@ -8,8 +8,12 @@ import {
   LogOut,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { AddHybridsModal } from './components/AddHybridsModal';
+import { CatalogManagerModal } from './components/CatalogManagerModal';
+import { EditGenusTaxonomyModal } from './components/EditGenusTaxonomyModal';
+import { EditHybridModal } from './components/EditHybridModal';
 import { GenusDetailModal } from './components/GenusDetailModal';
 import { OrchidBubbleChart } from './components/OrchidBubbleChart';
 import { auth, googleProvider } from './firebase';
@@ -17,10 +21,21 @@ import {
   CloudCatalogSnapshot,
   checkUserIsAdmin,
   deleteCloudHybrid,
+  revertBaseHybridOverride,
+  revertTaxonomyOverride,
+  saveBaseHybridOverride,
   saveNewHybridsBatch,
+  saveTaxonomyOverride,
   subscribePublicCatalog,
+  updateCloudHybrid,
 } from './services/catalogService';
-import { CloudHybridInput, CustomGenusInput } from './types/orchid';
+import {
+  CloudHybridInput,
+  CustomGenusInput,
+  HybridRecord,
+  LinkedGenusData,
+  TaxonomyOverrideInput,
+} from './types/orchid';
 import { buildMergedCatalog } from './utils/excelParser';
 import { exportPngFromSvg, exportSvgElement } from './utils/exportChart';
 
@@ -48,6 +63,8 @@ export function App() {
   const [cloudSnapshot, setCloudSnapshot] = useState<CloudCatalogSnapshot>({
     cloudHybrids: [],
     customGenera: [],
+    hybridOverrides: [],
+    taxonomyOverrides: [],
     lastUpdatedAt: null,
     addedCount: 0,
   });
@@ -64,6 +81,9 @@ export function App() {
   const [highlightedSubtribe, setHighlightedSubtribe] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [catalogManagerOpen, setCatalogManagerOpen] = useState(false);
+  const [editingHybrid, setEditingHybrid] = useState<HybridRecord | null>(null);
+  const [editingGenusTaxonomy, setEditingGenusTaxonomy] = useState<LinkedGenusData | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
   // Suscripción en tiempo real al catálogo público de Firestore
@@ -108,8 +128,19 @@ export function App() {
   }, [isEmbedMode]);
 
   const catalog = useMemo(
-    () => buildMergedCatalog(cloudSnapshot.cloudHybrids, cloudSnapshot.customGenera),
-    [cloudSnapshot.cloudHybrids, cloudSnapshot.customGenera]
+    () =>
+      buildMergedCatalog(
+        cloudSnapshot.cloudHybrids,
+        cloudSnapshot.customGenera,
+        cloudSnapshot.hybridOverrides,
+        cloudSnapshot.taxonomyOverrides
+      ),
+    [
+      cloudSnapshot.cloudHybrids,
+      cloudSnapshot.customGenera,
+      cloudSnapshot.hybridOverrides,
+      cloudSnapshot.taxonomyOverrides,
+    ]
   );
 
   const lastUpdatedLabel = useMemo(
@@ -126,7 +157,7 @@ export function App() {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/unauthorized-domain') {
         setAuthNotice(
-          'Este dominio aún no está autorizado en Firebase Auth. Puedes agregar nuevos híbridos iniciando sesión desde la app en AI Studio (ambas comparten la misma base de datos) o añadiendo este dominio en Firebase Console → Authentication → Authorized domains.'
+          'Este dominio aún no está autorizado en Firebase Auth. Puedes agregar o editar híbridos iniciando sesión desde la app en AI Studio (ambas comparten la misma base de datos) o añadiendo este dominio en Firebase Console → Authentication → Authorized domains.'
         );
       } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
         setAuthNotice('No se pudo completar el inicio de sesión con Google.');
@@ -142,6 +173,9 @@ export function App() {
       await signOut(auth);
       setIsAdmin(false);
       setAddModalOpen(false);
+      setCatalogManagerOpen(false);
+      setEditingHybrid(null);
+      setEditingGenusTaxonomy(null);
       setAuthNotice(null);
     } finally {
       setAuthBusy(false);
@@ -170,17 +204,136 @@ export function App() {
     [user, isAdmin, cloudSnapshot.cloudHybrids.length]
   );
 
-  const handleDeleteCloudHybrid = useCallback(
-    async (cloudId: string): Promise<void> => {
+  const handleSaveEditedHybrid = useCallback(
+    async (payload: {
+      hybrid: HybridRecord;
+      updatedData: CloudHybridInput;
+      newGenus?: CustomGenusInput | null;
+    }): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('Permisos de administrador requeridos para editar registros.');
+      }
+      const { hybrid, updatedData, newGenus } = payload;
+
+      if (hybrid.isCloud && hybrid.cloudId) {
+        await updateCloudHybrid({
+          cloudId: hybrid.cloudId,
+          data: updatedData,
+          newGenus,
+          currentCloudCount: cloudSnapshot.cloudHybrids.length,
+          user,
+        });
+      } else if (hybrid.baseId) {
+        await saveBaseHybridOverride({
+          baseId: hybrid.baseId,
+          deleted: false,
+          data: updatedData,
+          newGenus,
+          currentCloudCount: cloudSnapshot.cloudHybrids.length,
+          user,
+        });
+      }
+
+      setFeedbackBanner(
+        `Se actualizó «${updatedData.genus} ${updatedData.grexName}» y se sincronizó el gráfico.`
+      );
+    },
+    [user, isAdmin, cloudSnapshot.cloudHybrids.length]
+  );
+
+  const handleDeleteHybrid = useCallback(
+    async (hybrid: HybridRecord): Promise<void> => {
       if (!user || !isAdmin) {
         throw new Error('Permisos de administrador requeridos para eliminar registros.');
       }
-      await deleteCloudHybrid({
-        cloudId,
+
+      if (hybrid.isCloud && hybrid.cloudId) {
+        await deleteCloudHybrid({
+          cloudId: hybrid.cloudId,
+          currentCloudCount: cloudSnapshot.cloudHybrids.length,
+          user,
+        });
+        setFeedbackBanner(
+          `Se eliminó «${hybrid.genus} ${hybrid.grexName}» y se actualizó el gráfico.`
+        );
+      } else if (hybrid.baseId) {
+        await saveBaseHybridOverride({
+          baseId: hybrid.baseId,
+          deleted: true,
+          data: {
+            genus: hybrid.genus,
+            grexName: hybrid.grexName,
+            seedParent: hybrid.seedParent,
+            pollenParent: hybrid.pollenParent,
+            year: hybrid.year ?? 2026,
+            registrant: hybrid.registrant || 'Ecuagenera',
+            observations: hybrid.observations || '',
+          },
+          currentCloudCount: cloudSnapshot.cloudHybrids.length,
+          user,
+        });
+        setFeedbackBanner(
+          `Se ocultó «${hybrid.genus} ${hybrid.grexName}» del catálogo (puedes restaurarlo en Gestionar catálogo → Ocultos).`
+        );
+      }
+    },
+    [user, isAdmin, cloudSnapshot.cloudHybrids.length]
+  );
+
+  const handleRevertBaseHybrid = useCallback(
+    async (baseId: number): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('Permisos de administrador requeridos para restaurar registros.');
+      }
+      await revertBaseHybridOverride({
+        baseId,
         currentCloudCount: cloudSnapshot.cloudHybrids.length,
         user,
       });
-      setFeedbackBanner('Registro en línea eliminado y gráfico actualizado automáticamente.');
+      setFeedbackBanner('Registro histórico restaurado a su valor original RHS.');
+    },
+    [user, isAdmin, cloudSnapshot.cloudHybrids.length]
+  );
+
+  const handleSaveTaxonomyOverride = useCallback(
+    async (override: TaxonomyOverrideInput): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('Permisos de administrador requeridos para actualizar taxonomía.');
+      }
+      await saveTaxonomyOverride({
+        override,
+        currentCloudCount: cloudSnapshot.cloudHybrids.length,
+        user,
+      });
+      if (
+        selectedGenus &&
+        (selectedGenus.toLowerCase() === override.sourceGenero.toLowerCase() ||
+          selectedGenus.toLowerCase() === (editingGenusTaxonomy?.genero.toLowerCase() ?? ''))
+      ) {
+        setSelectedGenus(override.targetGenero);
+      }
+      const isRenameOrMerge =
+        override.sourceGenero.toLowerCase() !== override.targetGenero.toLowerCase();
+      setFeedbackBanner(
+        isRenameOrMerge
+          ? `Taxonomía actualizada: ${override.sourceGenero} → ${override.targetGenero} (${override.subtribu}).`
+          : `Taxonomía de ${override.targetGenero} actualizada a ${override.subfamilia} · ${override.tribu} · ${override.subtribu}.`
+      );
+    },
+    [user, isAdmin, cloudSnapshot.cloudHybrids.length, selectedGenus, editingGenusTaxonomy]
+  );
+
+  const handleRevertTaxonomyOverride = useCallback(
+    async (overrideId: string): Promise<void> => {
+      if (!user || !isAdmin) {
+        throw new Error('Permisos de administrador requeridos para restaurar taxonomía.');
+      }
+      await revertTaxonomyOverride({
+        overrideId,
+        currentCloudCount: cloudSnapshot.cloudHybrids.length,
+        user,
+      });
+      setFeedbackBanner('Taxonomía del género restaurada a la clasificación base Chase et al. (2015).');
     },
     [user, isAdmin, cloudSnapshot.cloudHybrids.length]
   );
@@ -268,7 +421,7 @@ export function App() {
                 Ecuagenera · Atlas Taxonómico de Híbridos ({catalog.stats.minYear}–{catalog.stats.maxYear})
               </div>
 
-              <div className="hidden items-center gap-4 text-xs text-slate-500 xl:flex">
+              <div className="hidden items-center gap-4 text-xs text-slate-500 2xl:flex">
                 <span className="font-mono tabular-nums text-slate-700">
                   n = {catalog.stats.totalHybrids} híbridos
                 </span>
@@ -280,16 +433,26 @@ export function App() {
                 <span>Chase et al. (2015) / RHS</span>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setAddModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Agregar híbridos
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAddModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Agregar híbridos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCatalogManagerOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 whitespace-nowrap shrink-0"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      Gestionar catálogo
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -305,7 +468,7 @@ export function App() {
                   type="button"
                   disabled={exportingPng}
                   onClick={handleExportPng}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
                     isAdmin
                       ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       : 'bg-blue-600 text-white hover:bg-blue-700'
@@ -351,7 +514,14 @@ export function App() {
                   {catalog.stats.totalGenera} géneros grex
                   {catalog.stats.cloudHybridsCount > 0 && (
                     <span className="font-mono text-slate-600">
-                      (+{catalog.stats.cloudHybridsCount} en línea)
+                      · +{catalog.stats.cloudHybridsCount} en línea
+                    </span>
+                  )}
+                  {(catalog.stats.editedHybridsCount > 0 ||
+                    catalog.stats.taxonomyOverridesCount > 0) && (
+                    <span className="font-mono text-slate-600">
+                      · {catalog.stats.editedHybridsCount + catalog.stats.taxonomyOverridesCount}{' '}
+                      ajuste(s)
                     </span>
                   )}
                 </span>
@@ -376,7 +546,9 @@ export function App() {
               </div>
 
               <div className="text-xs text-slate-500">
-                Haz clic en cualquier burbuja o etiqueta en cursiva para explorar sus cruces
+                {isAdmin
+                  ? 'Haz clic en cualquier burbuja para editar sus híbridos o taxonomía, o usa Gestionar catálogo'
+                  : 'Haz clic en cualquier burbuja o etiqueta en cursiva para explorar sus cruces'}
               </div>
             </div>
           </div>
@@ -436,7 +608,8 @@ export function App() {
         onClose={() => setSelectedGenus(null)}
         onExportSvg={handleExportSvg}
         onExportPng={handleExportPng}
-        onDeleteCloudHybrid={!isEmbedMode && isAdmin ? handleDeleteCloudHybrid : undefined}
+        onEditHybrid={!isEmbedMode && isAdmin ? (h) => setEditingHybrid(h) : undefined}
+        onEditTaxonomy={!isEmbedMode && isAdmin ? (g) => setEditingGenusTaxonomy(g) : undefined}
       />
 
       {/* Ventana modal de administración para pegar 3 o 4 columnas */}
@@ -448,6 +621,45 @@ export function App() {
           adminEmail={user.email ?? ''}
           onClose={() => setAddModalOpen(false)}
           onSave={handleSaveNewHybrids}
+        />
+      )}
+
+      {/* Ventana modal de buscador global y gestión taxonómica */}
+      {!isEmbedMode && isAdmin && user && (
+        <CatalogManagerModal
+          isOpen={catalogManagerOpen}
+          allHybrids={catalog.allHybrids}
+          deletedBaseHybrids={catalog.deletedBaseHybrids}
+          generaMap={catalog.generaMap}
+          taxonomyOverrides={cloudSnapshot.taxonomyOverrides}
+          onClose={() => setCatalogManagerOpen(false)}
+          onEditHybrid={(h) => setEditingHybrid(h)}
+          onEditGenusTaxonomy={(g) => setEditingGenusTaxonomy(g)}
+          onRevertBaseHybrid={handleRevertBaseHybrid}
+          onRevertTaxonomyOverride={handleRevertTaxonomyOverride}
+        />
+      )}
+
+      {/* Modal de edición individual de cualquier híbrido (histórico o en línea) */}
+      {!isEmbedMode && isAdmin && user && (
+        <EditHybridModal
+          hybrid={editingHybrid}
+          generaMap={catalog.generaMap}
+          onClose={() => setEditingHybrid(null)}
+          onSave={handleSaveEditedHybrid}
+          onDelete={handleDeleteHybrid}
+          onRevertBase={handleRevertBaseHybrid}
+        />
+      )}
+
+      {/* Modal de actualización taxonómica, renombramiento y fusión de género */}
+      {!isEmbedMode && isAdmin && user && (
+        <EditGenusTaxonomyModal
+          genusData={editingGenusTaxonomy}
+          generaMap={catalog.generaMap}
+          onClose={() => setEditingGenusTaxonomy(null)}
+          onSave={handleSaveTaxonomyOverride}
+          onRevert={handleRevertTaxonomyOverride}
         />
       )}
     </div>

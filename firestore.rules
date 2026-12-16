@@ -139,6 +139,53 @@ service cloud.firestore {
         isValidCustomGenusFields(data);
     }
 
+    function isValidHybridOverride(data) {
+      return data.keys().hasAll([
+          'baseId', 'deleted', 'genus', 'grexName', 'seedParent', 'pollenParent',
+          'year', 'registrant', 'observations', 'updatedBy', 'updatedAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'baseId', 'deleted', 'genus', 'grexName', 'seedParent', 'pollenParent',
+          'year', 'registrant', 'observations', 'updatedBy', 'updatedAt', 'isPublic'
+        ]) &&
+        data.baseId is int && data.baseId >= 1 && data.baseId <= 10000 &&
+        data.deleted is bool &&
+        data.genus is string && data.genus.size() >= 2 && data.genus.size() <= 80 &&
+        data.grexName is string && data.grexName.size() >= 1 && data.grexName.size() <= 120 &&
+        data.seedParent is string && data.seedParent.size() >= 1 && data.seedParent.size() <= 160 &&
+        data.pollenParent is string && data.pollenParent.size() >= 1 && data.pollenParent.size() <= 160 &&
+        data.year is int && data.year >= 1990 && data.year <= 2100 &&
+        data.registrant is string && data.registrant.size() >= 1 && data.registrant.size() <= 80 &&
+        data.observations is string && data.observations.size() >= 0 && data.observations.size() <= 240 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp && data.updatedAt == request.time &&
+        data.isPublic is bool && data.isPublic == true;
+    }
+
+    function isValidTaxonomyOverride(data) {
+      return data.keys().hasAll([
+          'sourceGenero', 'targetGenero', 'subfamilia', 'tribu', 'subtribu',
+          'convergencia', 'updatedBy', 'updatedAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'sourceGenero', 'targetGenero', 'subfamilia', 'tribu', 'subtribu',
+          'convergencia', 'subtribusParentales', 'updatedBy', 'updatedAt', 'isPublic'
+        ]) &&
+        data.sourceGenero is string && data.sourceGenero.size() >= 2 && data.sourceGenero.size() <= 80 &&
+        data.targetGenero is string && data.targetGenero.size() >= 2 && data.targetGenero.size() <= 80 &&
+        data.subfamilia is string && data.subfamilia.size() <= 40 &&
+        data.subfamilia in ['Epidendroideae', 'Cypripedioideae'] &&
+        data.tribu is string && data.tribu.size() >= 2 && data.tribu.size() <= 60 &&
+        data.subtribu is string && data.subtribu.size() >= 2 && data.subtribu.size() <= 80 &&
+        data.convergencia is bool &&
+        isValidParentalSubtribes(data) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp && data.updatedAt == request.time &&
+        data.isPublic is bool && data.isPublic == true;
+    }
+
     function isValidCatalogMetadata(data) {
       return data.keys().hasAll(['updatedAt', 'updatedBy', 'addedCount', 'isPublic']) &&
         data.keys().hasOnly(['updatedAt', 'updatedBy', 'addedCount', 'isPublic']) &&
@@ -209,7 +256,47 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(genusId) && isAdmin();
     }
 
-    // 3. Catalog update timestamp metadata (drives top-right SVG update date box)
+    // 3. Public non-destructive overrides & soft deletes for the 757 base historical hybrids
+    match /hybrid_overrides/{overrideId} {
+      allow get: if isValidId(overrideId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isVerifiedUser() &&
+        isValidId(overrideId) &&
+        isValidHybridOverride(incoming()) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(overrideId) &&
+        isValidHybridOverride(incoming()) &&
+        incoming().baseId == existing().baseId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'deleted', 'genus', 'grexName', 'seedParent', 'pollenParent',
+          'year', 'registrant', 'observations', 'updatedBy', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(overrideId) && isAdmin();
+    }
+
+    // 4. Public taxonomic reclassification, rename & merge overrides for any grex genus
+    match /taxonomy_overrides/{overrideId} {
+      allow get: if isValidId(overrideId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isVerifiedUser() &&
+        isValidId(overrideId) &&
+        isValidTaxonomyOverride(incoming()) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(overrideId) &&
+        isValidTaxonomyOverride(incoming()) &&
+        incoming().sourceGenero == existing().sourceGenero &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'targetGenero', 'subfamilia', 'tribu', 'subtribu',
+          'convergencia', 'subtribusParentales', 'updatedBy', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(overrideId) && isAdmin();
+    }
+
+    // 5. Catalog update timestamp metadata (drives top-right SVG update date box)
     match /metadata/{docId} {
       allow get: if docId == 'catalog' && existing().isPublic == true;
       allow list: if false;
@@ -227,7 +314,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 4. Restricted admin role registry (no public reads, no self-escalation)
+    // 6. Restricted admin role registry (no public reads, no self-escalation)
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isVerifiedUser() && existing().role == 'admin' && isAdmin();
