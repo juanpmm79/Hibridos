@@ -252,6 +252,7 @@ interface OrchidBubbleChartProps {
   lastUpdatedLabel: string;
   selectedGenus: string | null;
   highlightedSubtribe: string | null;
+  searchMatchingGenera?: Set<string> | null;
   onSelectGenus: (genus: string) => void;
   onToggleLegendSubtribe: (subtribeKey: string) => void;
 }
@@ -263,6 +264,7 @@ export const OrchidBubbleChart: React.FC<OrchidBubbleChartProps> = ({
   lastUpdatedLabel,
   selectedGenus,
   highlightedSubtribe,
+  searchMatchingGenera = null,
   onSelectGenus,
   onToggleLegendSubtribe,
 }) => {
@@ -484,6 +486,9 @@ export const OrchidBubbleChart: React.FC<OrchidBubbleChartProps> = ({
   const scaleCenterX = 1404;
 
   const isNodeDimmed = (node: BubbleNodeLayout, isConvergence: boolean) => {
+    if (searchMatchingGenera && !searchMatchingGenera.has(node.genero)) {
+      return true;
+    }
     if (!highlightedSubtribe) return false;
     if (highlightedSubtribe === 'CONVERGENCIA') return !isConvergence;
     if (node.splitSubtribus) {

@@ -15,6 +15,12 @@ import { CatalogManagerModal } from './components/CatalogManagerModal';
 import { EditGenusTaxonomyModal } from './components/EditGenusTaxonomyModal';
 import { EditHybridModal } from './components/EditHybridModal';
 import { GenusDetailModal } from './components/GenusDetailModal';
+import {
+  HomeNameSearch,
+  SearchScope,
+  filterHybridsByName,
+  tokenizeSearchQuery,
+} from './components/HomeNameSearch';
 import { OrchidBubbleChart } from './components/OrchidBubbleChart';
 import { auth, googleProvider } from './firebase';
 import {
@@ -79,6 +85,8 @@ export function App() {
   // Interacción del diagrama y modales
   const [selectedGenus, setSelectedGenus] = useState<string | null>(null);
   const [highlightedSubtribe, setHighlightedSubtribe] = useState<string | null>(null);
+  const [nameSearchQuery, setNameSearchQuery] = useState('');
+  const [nameSearchScope, setNameSearchScope] = useState<SearchScope>('ALL');
   const [exportingPng, setExportingPng] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [catalogManagerOpen, setCatalogManagerOpen] = useState(false);
@@ -147,6 +155,14 @@ export function App() {
     () => formatSpanishShortDate(cloudSnapshot.lastUpdatedAt),
     [cloudSnapshot.lastUpdatedAt]
   );
+
+  const searchMatchingGenera = useMemo(() => {
+    if (tokenizeSearchQuery(nameSearchQuery).length === 0) return null;
+    const matches = filterHybridsByName(catalog.allHybrids, nameSearchQuery, nameSearchScope);
+    const set = new Set<string>();
+    for (const h of matches) set.add(h.genus);
+    return set;
+  }, [catalog.allHybrids, nameSearchQuery, nameSearchScope]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthBusy(true);
@@ -580,12 +596,24 @@ export function App() {
         </>
       )}
 
-      {/* Área principal del diagrama SVG proporcional */}
+      {/* Área principal: buscador de nombres + diagrama SVG proporcional */}
       <main
         className={`mx-auto w-full max-w-[1640px] flex-1 ${
           isEmbedMode ? 'p-2 sm:p-3' : 'p-4 sm:px-6 sm:py-5'
         }`}
       >
+        <HomeNameSearch
+          query={nameSearchQuery}
+          scope={nameSearchScope}
+          allHybrids={catalog.allHybrids}
+          generaMap={catalog.generaMap}
+          isAdmin={!isEmbedMode && isAdmin}
+          onQueryChange={setNameSearchQuery}
+          onScopeChange={setNameSearchScope}
+          onSelectGenus={(genus) => setSelectedGenus(genus)}
+          onEditHybrid={!isEmbedMode && isAdmin ? (h) => setEditingHybrid(h) : undefined}
+        />
+
         <OrchidBubbleChart
           svgRef={svgRef}
           generaMap={catalog.generaMap}
@@ -593,6 +621,7 @@ export function App() {
           lastUpdatedLabel={lastUpdatedLabel}
           selectedGenus={selectedGenus}
           highlightedSubtribe={highlightedSubtribe}
+          searchMatchingGenera={searchMatchingGenera}
           onSelectGenus={(genus) => setSelectedGenus(genus)}
           onToggleLegendSubtribe={(subKey) =>
             setHighlightedSubtribe((prev) => (prev === subKey ? null : subKey))
