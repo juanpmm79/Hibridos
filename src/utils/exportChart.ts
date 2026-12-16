@@ -1,9 +1,13 @@
 export function exportSvgElement(svgElement: SVGSVGElement, fileBaseName: string): void {
+  const viewBox = svgElement.viewBox.baseVal;
+  const width = viewBox && viewBox.width ? viewBox.width : 1560;
+  const height = viewBox && viewBox.height ? viewBox.height : 1040;
+
   const clone = svgElement.cloneNode(true) as SVGSVGElement;
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-  clone.setAttribute('width', '1560');
-  clone.setAttribute('height', '1040');
+  clone.setAttribute('width', String(width));
+  clone.setAttribute('height', String(height));
   clone.removeAttribute('style');
 
   const serializer = new XMLSerializer();

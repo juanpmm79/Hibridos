@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "CloudHybrid": {
+      "title": "CloudHybrid",
+      "description": "Nuevo híbrido de orquídea registrado por Ecuagenera y sincronizado en la nube.",
+      "type": "object",
+      "properties": {
+        "genus": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Género del grex limpio (sin espacios sobrantes)."
+        },
+        "grexName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nombre del grex registrado."
+        },
+        "seedParent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Parental de semilla (Parental 1)."
+        },
+        "pollenParent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Parental de polen (Parental 2)."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Año de registro del híbrido (1990-2100)."
+        },
+        "registrant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Entidad o persona registrante."
+        },
+        "observations": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Observaciones taxonómicas o notas RHS."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador autenticado que creó el registro."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de creación."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Bandera explícita de catálogo público botánico."
+        }
+      },
+      "required": [
+        "genus",
+        "grexName",
+        "seedParent",
+        "pollenParent",
+        "year",
+        "registrant",
+        "observations",
+        "createdBy",
+        "createdAt",
+        "isPublic"
+      ]
+    },
+    "CustomGenus": {
+      "title": "CustomGenus",
+      "description": "Definición taxonómica para géneros grex nuevos fuera de los 100 iniciales.",
+      "type": "object",
+      "properties": {
+        "genero": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Nombre del género grex en formato canónico."
+        },
+        "subfamilia": {
+          "type": "string",
+          "enum": ["Epidendroideae", "Cypripedioideae"],
+          "maxLength": 40,
+          "description": "Subfamilia según Chase et al. (2015)."
+        },
+        "tribu": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Tribu taxonómica o Sin tribu."
+        },
+        "subtribu": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Subtribu taxonómica o cruce intersubtribal."
+        },
+        "convergencia": {
+          "type": "boolean",
+          "description": "Indica si es un género de convergencia intersubtribal."
+        },
+        "subtribusParentales": {
+          "type": "array",
+          "description": "Par de subtribus parentales cuando convergencia es true (máximo 2 elementos)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador que registró el género."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de creación."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Bandera explícita de catálogo público botánico."
+        }
+      },
+      "required": [
+        "genero",
+        "subfamilia",
+        "tribu",
+        "subtribu",
+        "convergencia",
+        "createdBy",
+        "createdAt",
+        "isPublic"
+      ]
+    },
+    "CatalogMetadata": {
+      "title": "CatalogMetadata",
+      "description": "Metadatos de última actualización del catálogo de híbridos.",
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de la última actualización."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador que efectuó la actualización."
+        },
+        "addedCount": {
+          "type": "integer",
+          "description": "Número total de registros nuevos añadidos en la nube."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Bandera de visibilidad pública para el recuadro de fecha del gráfico."
+        }
+      },
+      "required": ["updatedAt", "updatedBy", "addedCount", "isPublic"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registro de privilegios de administrador adicional sin PII expuesta.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16,
+          "description": "Rol asignado al usuario administrador."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID del administrador que otorgó el rol."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor de creación."
+        }
+      },
+      "required": ["role", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/hybrids/{hybridId}": {
+      "schema": { "$ref": "#/entities/CloudHybrid" },
+      "description": "Catálogo público de nuevos híbridos de orquídeas agregados por administradores."
+    },
+    "/custom_genera/{genusId}": {
+      "schema": { "$ref": "#/entities/CustomGenus" },
+      "description": "Taxonomía de nuevos géneros grex fuera de los 100 iniciales."
+    },
+    "/metadata/{docId}": {
+      "schema": { "$ref": "#/entities/CatalogMetadata" },
+      "description": "Documento único 'catalog' con la fecha de última actualización del gráfico."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Lista restringida de administradores adicionales."
+    }
+  }
+}

@@ -1,0 +1,242 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'juanpablomartinezm@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidCloudHybridFields(data) {
+      return data.genus is string && data.genus.size() >= 2 && data.genus.size() <= 80 &&
+        data.grexName is string && data.grexName.size() >= 1 && data.grexName.size() <= 120 &&
+        data.seedParent is string && data.seedParent.size() >= 1 && data.seedParent.size() <= 160 &&
+        data.pollenParent is string && data.pollenParent.size() >= 1 && data.pollenParent.size() <= 160 &&
+        data.year is int && data.year >= 1990 && data.year <= 2100 &&
+        data.registrant is string && data.registrant.size() >= 1 && data.registrant.size() <= 80 &&
+        data.observations is string && data.observations.size() >= 0 && data.observations.size() <= 240 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.isPublic is bool && data.isPublic == true;
+    }
+
+    function isValidCloudHybridCreate(data) {
+      return data.keys().hasAll([
+          'genus', 'grexName', 'seedParent', 'pollenParent', 'year',
+          'registrant', 'observations', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'genus', 'grexName', 'seedParent', 'pollenParent', 'year',
+          'registrant', 'observations', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        isValidCloudHybridFields(data) &&
+        data.createdBy == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidCloudHybridUpdate(data) {
+      return data.keys().hasAll([
+          'genus', 'grexName', 'seedParent', 'pollenParent', 'year',
+          'registrant', 'observations', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'genus', 'grexName', 'seedParent', 'pollenParent', 'year',
+          'registrant', 'observations', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        isValidCloudHybridFields(data);
+    }
+
+    function isValidParentalSubtribes(data) {
+      return (
+        !('subtribusParentales' in data) && data.convergencia == false
+      ) || (
+        ('subtribusParentales' in data) &&
+        data.convergencia == true &&
+        data.subtribusParentales is list &&
+        data.subtribusParentales.size() == 2 &&
+        data.subtribusParentales[0] is string &&
+        data.subtribusParentales[0].size() >= 2 &&
+        data.subtribusParentales[0].size() <= 40 &&
+        data.subtribusParentales[1] is string &&
+        data.subtribusParentales[1].size() >= 2 &&
+        data.subtribusParentales[1].size() <= 40
+      );
+    }
+
+    function isValidCustomGenusFields(data) {
+      return data.genero is string && data.genero.size() >= 2 && data.genero.size() <= 80 &&
+        data.subfamilia is string && data.subfamilia.size() <= 40 &&
+        data.subfamilia in ['Epidendroideae', 'Cypripedioideae'] &&
+        data.tribu is string && data.tribu.size() >= 2 && data.tribu.size() <= 60 &&
+        data.subtribu is string && data.subtribu.size() >= 2 && data.subtribu.size() <= 80 &&
+        data.convergencia is bool &&
+        isValidParentalSubtribes(data) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.isPublic is bool && data.isPublic == true;
+    }
+
+    function isValidCustomGenusCreate(data) {
+      return data.keys().hasAll([
+          'genero', 'subfamilia', 'tribu', 'subtribu', 'convergencia',
+          'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'genero', 'subfamilia', 'tribu', 'subtribu', 'convergencia',
+          'subtribusParentales', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        isValidCustomGenusFields(data) &&
+        data.createdBy == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidCustomGenusUpdate(data) {
+      return data.keys().hasAll([
+          'genero', 'subfamilia', 'tribu', 'subtribu', 'convergencia',
+          'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        data.keys().hasOnly([
+          'genero', 'subfamilia', 'tribu', 'subtribu', 'convergencia',
+          'subtribusParentales', 'createdBy', 'createdAt', 'isPublic'
+        ]) &&
+        isValidCustomGenusFields(data);
+    }
+
+    function isValidCatalogMetadata(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedBy', 'addedCount', 'isPublic']) &&
+        data.keys().hasOnly(['updatedAt', 'updatedBy', 'addedCount', 'isPublic']) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time &&
+        data.updatedBy is string &&
+        data.updatedBy.size() >= 1 &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.addedCount is int &&
+        data.addedCount >= 0 &&
+        data.addedCount <= 50000 &&
+        data.isPublic is bool &&
+        data.isPublic == true;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['role', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['role', 'createdBy', 'createdAt']) &&
+        data.role is string &&
+        data.role == 'admin' &&
+        data.createdBy is string &&
+        data.createdBy.size() >= 1 &&
+        data.createdBy.size() <= 128 &&
+        data.createdBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // ==================== COLLECTION RULES ====================
+    // 1. Public botanical catalog of newly added orchid hybrids (no PII)
+    match /hybrids/{hybridId} {
+      allow get: if isValidId(hybridId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isVerifiedUser() &&
+        isValidId(hybridId) &&
+        isValidCloudHybridCreate(incoming()) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(hybridId) &&
+        isValidCloudHybridUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'genus', 'grexName', 'seedParent', 'pollenParent', 'year', 'registrant', 'observations'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(hybridId) && isAdmin();
+    }
+
+    // 2. Public taxonomy registry for newly added grex genera beyond initial 100
+    match /custom_genera/{genusId} {
+      allow get: if isValidId(genusId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isVerifiedUser() &&
+        isValidId(genusId) &&
+        isValidCustomGenusCreate(incoming()) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(genusId) &&
+        isValidCustomGenusUpdate(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'subfamilia', 'tribu', 'subtribu', 'convergencia', 'subtribusParentales'
+        ]) &&
+        isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(genusId) && isAdmin();
+    }
+
+    // 3. Catalog update timestamp metadata (drives top-right SVG update date box)
+    match /metadata/{docId} {
+      allow get: if docId == 'catalog' && existing().isPublic == true;
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        docId == 'catalog' &&
+        isValidCatalogMetadata(incoming()) &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        docId == 'catalog' &&
+        isValidCatalogMetadata(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedAt', 'updatedBy', 'addedCount'
+        ]) &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // 4. Restricted admin role registry (no public reads, no self-escalation)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isVerifiedUser() && existing().role == 'admin' && isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidAdminDoc(incoming()) &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
+    }
+  }
+}
